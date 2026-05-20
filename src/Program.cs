@@ -1,0 +1,477 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace NoAFK
+{
+    public enum JigglerState
+    {
+        Idle,
+        Waiting,
+        Jiggling
+    }
+
+    public class JigglerButton : Control
+    {
+        private bool _isHovered = false;
+        private bool _isActive = false;
+        private JigglerState _state = JigglerState.Idle;
+        private int _pulsePhase = 0;
+
+        // Catppuccin Mocha Colors
+        private static readonly Color ColorBg = Color.FromArgb(30, 30, 46);
+        private static readonly Color ColorTextMuted = Color.FromArgb(166, 173, 200);
+        private static readonly Color ColorText = Color.FromArgb(205, 214, 244);
+        private static readonly Color ColorPrimary = Color.FromArgb(180, 190, 254);
+        private static readonly Color ColorSuccess = Color.FromArgb(166, 227, 161);
+        private static readonly Color ColorSurface = Color.FromArgb(49, 50, 68);
+        private static readonly Color ColorSurfaceHover = Color.FromArgb(69, 71, 90);
+
+        public bool IsActive
+        {
+            get { return _isActive; }
+            set { _isActive = value; Invalidate(); }
+        }
+
+        public JigglerState State
+        {
+            get { return _state; }
+            set { _state = value; Invalidate(); }
+        }
+
+        public int PulsePhase
+        {
+            get { return _pulsePhase; }
+            set { _pulsePhase = value; Invalidate(); }
+        }
+
+        public JigglerButton()
+        {
+            this.Size = new Size(160, 160);
+            this.DoubleBuffered = true;
+            this.Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _isHovered = true;
+            Invalidate();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _isHovered = false;
+            Invalidate();
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+
+            // Clear background
+            using (var bgBrush = new SolidBrush(ColorBg))
+            {
+                g.FillRectangle(bgBrush, this.ClientRectangle);
+            }
+
+            Color baseColor = ColorPrimary;
+            Color outlineColor = ColorSurface;
+            Color textColor = ColorTextMuted;
+            string textStr = "START";
+            string subtextStr = "OFF";
+
+            if (_isActive)
+            {
+                baseColor = _state == JigglerState.Jiggling ? ColorSuccess : ColorPrimary;
+                outlineColor = baseColor;
+                textColor = baseColor;
+                textStr = "STOP";
+                subtextStr = "RUNNING";
+
+                // Glow ring if hovered and active
+                if (_isHovered)
+                {
+                    using (var glowPen = new Pen(outlineColor, 8))
+                    {
+                        g.DrawEllipse(glowPen, 12, 12, 136, 136);
+                    }
+                }
+
+                // Pulsing ring
+                double offset = Math.Abs(10 - _pulsePhase) / 2.0;
+                float pulseOffset = (float)offset;
+                using (var pulsePen = new Pen(baseColor, 2))
+                {
+                    g.DrawEllipse(pulsePen, 20 - pulseOffset, 20 - pulseOffset, 120 + 2 * pulseOffset, 120 + 2 * pulseOffset);
+                }
+            }
+            else
+            {
+                outlineColor = _isHovered ? ColorSurfaceHover : ColorSurface;
+                textColor = _isHovered ? ColorText : ColorTextMuted;
+                textStr = "START";
+                subtextStr = "OFF";
+
+                if (_isHovered)
+                {
+                    using (var hoverBgBrush = new SolidBrush(ColorSurface))
+                    {
+                        g.FillEllipse(hoverBgBrush, 15, 15, 130, 130);
+                    }
+                }
+            }
+
+            // Draw main circle
+            using (var outlinePen = new Pen(outlineColor, 4))
+            {
+                g.DrawEllipse(outlinePen, 20, 20, 120, 120);
+            }
+
+            // Draw texts
+            using (var textFont = new Font("Segoe UI", 18, FontStyle.Bold))
+            using (var subtextFont = new Font("Segoe UI", 8, FontStyle.Bold))
+            using (var textBrush = new SolidBrush(textColor))
+            using (var subtextBrush = new SolidBrush(_isActive ? outlineColor : ColorTextMuted))
+            {
+                SizeF textSize = g.MeasureString(textStr, textFont);
+                SizeF subtextSize = g.MeasureString(subtextStr, subtextFont);
+
+                g.DrawString(textStr, textFont, textBrush, (160 - textSize.Width) / 2, 72 - textSize.Height / 2);
+                g.DrawString(subtextStr, subtextFont, subtextBrush, (160 - subtextSize.Width) / 2, 96 - subtextSize.Height / 2);
+            }
+        }
+    }
+
+    public class MainForm : Form
+    {
+        // Win32 API to simulate mouse movements
+        [DllImport("user32.dll")]
+        private static extern void mouse_event(int dwFlags, int dx, int dy, int dwData, int dwExtraInfo);
+
+        private const int MOUSEEVENTF_MOVE = 0x0001;
+
+        // Catppuccin Mocha Colors
+        private static readonly Color ColorBg = Color.FromArgb(30, 30, 46);
+        private static readonly Color ColorCard = Color.FromArgb(24, 24, 37);
+        private static readonly Color ColorTextMuted = Color.FromArgb(166, 173, 200);
+        private static readonly Color ColorText = Color.FromArgb(205, 214, 244);
+        private static readonly Color ColorPrimary = Color.FromArgb(180, 190, 254);
+        private static readonly Color ColorSuccess = Color.FromArgb(166, 227, 161);
+        private static readonly Color ColorDanger = Color.FromArgb(243, 139, 168);
+        private static readonly Color ColorSurface = Color.FromArgb(49, 50, 68);
+
+        // GUI controls
+        private Label titleLabel;
+        private Label subtitleLabel;
+        private JigglerButton jigglerButton;
+        private Panel cardPanel;
+        private Label statusTitleLabel;
+        private Label statusValueLabel;
+        private Panel dividerPanel;
+        private Label infoLabel;
+        private Label timerLabel;
+
+        // State
+        private bool _isActive = false;
+        private JigglerState _state = JigglerState.Idle;
+        private int _timeLeft = 0;
+        private Thread _jigglerThread;
+        private System.Windows.Forms.Timer _pulseTimer;
+
+        public MainForm()
+        {
+            InitializeComponent();
+        }
+
+        private void InitializeComponent()
+        {
+            this.ClientSize = new Size(360, 480);
+            this.BackColor = ColorBg;
+            this.FormBorderStyle = FormBorderStyle.FixedSingle;
+            this.MaximizeBox = false;
+            this.Text = "NoAFK - Anti-Idle Jiggler";
+            this.StartPosition = FormStartPosition.CenterScreen;
+
+            // Title
+            titleLabel = new Label
+            {
+                Text = "NoAFK JIGGLER",
+                Font = new Font("Segoe UI", 18, FontStyle.Bold),
+                ForeColor = ColorPrimary,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Left = 0,
+                Top = 20,
+                Width = 360,
+                Height = 35
+            };
+            this.Controls.Add(titleLabel);
+
+            // Subtitle
+            subtitleLabel = new Label
+            {
+                Text = "Prevents Teams & Slack AFK status automatically",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Left = 0,
+                Top = 55,
+                Width = 360,
+                Height = 20
+            };
+            this.Controls.Add(subtitleLabel);
+
+            // Jiggler Button
+            jigglerButton = new JigglerButton
+            {
+                Left = (360 - 160) / 2,
+                Top = 120,
+                Width = 160,
+                Height = 160
+            };
+            jigglerButton.Click += (s, e) => OnButtonClick();
+            this.Controls.Add(jigglerButton);
+
+            // Card Panel
+            cardPanel = new Panel
+            {
+                BackColor = ColorCard,
+                Left = 20,
+                Top = 320,
+                Width = 320,
+                Height = 130
+            };
+            this.Controls.Add(cardPanel);
+
+            // Status Title
+            statusTitleLabel = new Label
+            {
+                Text = "STATUS",
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Left = 15,
+                Top = 15,
+                Width = 200,
+                Height = 15
+            };
+            cardPanel.Controls.Add(statusTitleLabel);
+
+            // Status Value
+            statusValueLabel = new Label
+            {
+                Text = "Inactive",
+                Font = new Font("Segoe UI", 16, FontStyle.Bold),
+                ForeColor = ColorDanger,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Left = 15,
+                Top = 32,
+                Width = 290,
+                Height = 30
+            };
+            cardPanel.Controls.Add(statusValueLabel);
+
+            // Divider Line
+            dividerPanel = new Panel
+            {
+                BackColor = ColorSurface,
+                Left = 15,
+                Top = 72,
+                Width = 290,
+                Height = 1
+            };
+            cardPanel.Controls.Add(dividerPanel);
+
+            // Info Label
+            infoLabel = new Label
+            {
+                Text = "Interval: 60s  |  Duration: 10s",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Left = 15,
+                Top = 82,
+                Width = 200,
+                Height = 20
+            };
+            cardPanel.Controls.Add(infoLabel);
+
+            // Timer Label
+            timerLabel = new Label
+            {
+                Text = "--",
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                ForeColor = ColorPrimary,
+                TextAlign = ContentAlignment.MiddleRight,
+                Left = 200,
+                Top = 82,
+                Width = 105,
+                Height = 20
+            };
+            cardPanel.Controls.Add(timerLabel);
+
+            // Pulse Timer
+            _pulseTimer = new System.Windows.Forms.Timer();
+            _pulseTimer.Interval = 50;
+            _pulseTimer.Tick += (s, e) =>
+            {
+                if (_isActive)
+                {
+                    jigglerButton.PulsePhase = (jigglerButton.PulsePhase + 1) % 20;
+                }
+            };
+            _pulseTimer.Start();
+        }
+
+        private void OnButtonClick()
+        {
+            if (_isActive)
+            {
+                StopPrevention();
+            }
+            else
+            {
+                StartPrevention();
+            }
+        }
+
+        private void StartPrevention()
+        {
+            _isActive = true;
+            jigglerButton.IsActive = true;
+            _state = JigglerState.Waiting;
+            _timeLeft = 60;
+
+            jigglerButton.State = _state;
+            UpdateUI();
+
+            _jigglerThread = new Thread(JigglerLoop);
+            _jigglerThread.IsBackground = true;
+            _jigglerThread.Start();
+        }
+
+        private void StopPrevention()
+        {
+            _isActive = false;
+            jigglerButton.IsActive = false;
+            _state = JigglerState.Idle;
+            _timeLeft = 0;
+
+            jigglerButton.State = _state;
+            UpdateUI();
+        }
+
+        private void UpdateUI()
+        {
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action(UpdateUI));
+                return;
+            }
+
+            if (_isActive)
+            {
+                jigglerButton.State = _state;
+                if (_state == JigglerState.Waiting)
+                {
+                    statusValueLabel.Text = "Active (Waiting)";
+                    statusValueLabel.ForeColor = ColorPrimary;
+                    timerLabel.Text = string.Format("Next jiggle in {0}s", _timeLeft);
+                    timerLabel.ForeColor = ColorPrimary;
+                }
+                else if (_state == JigglerState.Jiggling)
+                {
+                    statusValueLabel.Text = "Moving Mouse...";
+                    statusValueLabel.ForeColor = ColorSuccess;
+                    timerLabel.Text = string.Format("Jiggling ({0}s)", _timeLeft);
+                    timerLabel.ForeColor = ColorSuccess;
+                }
+            }
+            else
+            {
+                statusValueLabel.Text = "Inactive";
+                statusValueLabel.ForeColor = ColorDanger;
+                timerLabel.Text = "--";
+                timerLabel.ForeColor = ColorPrimary;
+            }
+        }
+
+        private void JigglerLoop()
+        {
+            try
+            {
+                while (_isActive)
+                {
+                    // Phase 1: Wait 60 seconds
+                    _state = JigglerState.Waiting;
+                    _timeLeft = 60;
+
+                    while (_timeLeft > 0)
+                    {
+                        if (!_isActive) return;
+                        UpdateUI();
+
+                        for (int i = 0; i < 10; i++)
+                        {
+                            if (!_isActive) return;
+                            Thread.Sleep(100);
+                        }
+                        _timeLeft--;
+                    }
+
+                    // Phase 2: Jiggle for 10 seconds
+                    _state = JigglerState.Jiggling;
+                    _timeLeft = 10;
+                    UpdateUI();
+
+                    int jitterDirection = 1;
+                    while (_timeLeft > 0)
+                    {
+                        if (!_isActive) return;
+
+                        // Call win32 mouse_event
+                        mouse_event(MOUSEEVENTF_MOVE, 4 * jitterDirection, 4 * jitterDirection, 0, 0);
+                        jitterDirection *= -1;
+
+                        UpdateUI();
+
+                        for (int i = 0; i < 10; i++)
+                        {
+                            if (!_isActive) return;
+                            Thread.Sleep(100);
+                        }
+                        _timeLeft--;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Clean exit
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            StopPrevention();
+            base.OnFormClosing(e);
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+}
