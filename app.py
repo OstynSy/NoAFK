@@ -4,6 +4,7 @@ import ctypes
 import threading
 import time
 import sys
+import math
 
 # Color Palette (Catppuccin Mocha inspired)
 COLOR_BG = "#1e1e2e"          # Base background
@@ -166,8 +167,12 @@ class NoAFKApp:
             fill_color = COLOR_BG
             outline_color = base_color
             text_color = base_color
-            text_str = "STOP"
-            subtext_str = "RUNNING"
+            if self.state == "waiting":
+                text_str = f"{self.time_left}s"
+                subtext_str = "STOP"
+            else:
+                text_str = "JIGGLING"
+                subtext_str = f"{self.time_left}s"
             
             # Subtle glow effect if active and hovering
             if hover:
@@ -261,20 +266,48 @@ class NoAFKApp:
             # Redraw button to reflect jiggling color change (Success Green)
             self.root.after(0, self.draw_button)
             
-            while self.time_left > 0:
-                if self.stop_event.is_set() or not self.is_active:
-                    return
-                
-                # Perform a tiny back-and-forth relative movement so the cursor stays in place
-                dx = 4 * self.jitter_direction
-                dy = 4 * self.jitter_direction
-                self.move_mouse(dx, dy)
-                self.jitter_direction *= -1  # Alternate direction next time to return cursor
-                
-                self.root.after(0, self.update_ui_state, f"Jiggling ({self.time_left}s)", COLOR_SUCCESS, f"Moving Mouse...")
-                
-                self.stop_event.wait(1.0)
-                self.time_left -= 1
+            # Continuous smooth circular movement parameters
+            R = 15
+            f = 1.0       # 1 rotation per second
+            dt = 0.02     # 20ms steps
+            steps_per_sec = int(1.0 / dt)
+            
+            accumulated_x = 0
+            accumulated_y = 0
+            
+            try:
+                for sec in range(10):
+                    if self.stop_event.is_set() or not self.is_active:
+                        break
+                    
+                    self.time_left = 10 - sec
+                    self.root.after(0, self.update_ui_state, f"Jiggling ({self.time_left}s)", COLOR_SUCCESS, "Moving Mouse...")
+                    
+                    for step in range(steps_per_sec):
+                        if self.stop_event.is_set() or not self.is_active:
+                            break
+                        
+                        # Total elapsed time in current jiggling phase
+                        elapsed = (sec * steps_per_sec + step) * dt
+                        
+                        # Circular path starting at (0,0)
+                        desired_x = R * (math.cos(2 * math.pi * f * elapsed) - 1)
+                        desired_y = R * math.sin(2 * math.pi * f * elapsed)
+                        
+                        # Delta to move
+                        step_x = int(round(desired_x)) - accumulated_x
+                        step_y = int(round(desired_y)) - accumulated_y
+                        
+                        if step_x != 0 or step_y != 0:
+                            self.move_mouse(step_x, step_y)
+                            accumulated_x += step_x
+                            accumulated_y += step_y
+                            
+                        self.stop_event.wait(dt)
+            finally:
+                # Restore mouse to exact starting position
+                if accumulated_x != 0 or accumulated_y != 0:
+                    self.move_mouse(-accumulated_x, -accumulated_y)
             
             # Reset button state color after active jiggle finishes
             self.root.after(0, self.draw_button)
@@ -284,6 +317,7 @@ class NoAFKApp:
             return
         self.timer_lbl.configure(text=timer_text, fg=status_color)
         self.status_lbl.configure(text=status_text, fg=status_color)
+        self.draw_button()
 
     def update_pulse_animation(self):
         """Animates a soft breathing glow pulse for the central button when active"""

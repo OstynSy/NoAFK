@@ -21,6 +21,13 @@ namespace NoAFK
         private bool _isActive = false;
         private JigglerState _state = JigglerState.Idle;
         private int _pulsePhase = 0;
+        private int _timeLeft = 0;
+
+        public int TimeLeft
+        {
+            get { return _timeLeft; }
+            set { _timeLeft = value; Invalidate(); }
+        }
 
         // Catppuccin Mocha Colors
         private static readonly Color ColorBg = Color.FromArgb(30, 30, 46);
@@ -93,8 +100,16 @@ namespace NoAFK
                 baseColor = _state == JigglerState.Jiggling ? ColorSuccess : ColorPrimary;
                 outlineColor = baseColor;
                 textColor = baseColor;
-                textStr = "STOP";
-                subtextStr = "RUNNING";
+                if (_state == JigglerState.Waiting)
+                {
+                    textStr = string.Format("{0}s", _timeLeft);
+                    subtextStr = "STOP";
+                }
+                else
+                {
+                    textStr = "JIGGLING";
+                    subtextStr = string.Format("{0}s", _timeLeft);
+                }
 
                 // Glow ring if hovered and active
                 if (_isHovered)
@@ -378,6 +393,7 @@ namespace NoAFK
 
             if (_isActive)
             {
+                jigglerButton.TimeLeft = _timeLeft;
                 jigglerButton.State = _state;
                 if (_state == JigglerState.Waiting)
                 {
@@ -396,6 +412,7 @@ namespace NoAFK
             }
             else
             {
+                jigglerButton.TimeLeft = 0;
                 statusValueLabel.Text = "Inactive";
                 statusValueLabel.ForeColor = ColorDanger;
                 timerLabel.Text = "--";
@@ -431,23 +448,50 @@ namespace NoAFK
                     _timeLeft = 10;
                     UpdateUI();
 
-                    int jitterDirection = 1;
-                    while (_timeLeft > 0)
+                    double R = 15;
+                    double f = 1.0;
+                    double dt = 0.02;
+                    int stepsPerSec = (int)(1.0 / dt);
+                    int accumulatedX = 0;
+                    int accumulatedY = 0;
+
+                    try
                     {
-                        if (!_isActive) return;
-
-                        // Call win32 mouse_event
-                        mouse_event(MOUSEEVENTF_MOVE, 4 * jitterDirection, 4 * jitterDirection, 0, 0);
-                        jitterDirection *= -1;
-
-                        UpdateUI();
-
-                        for (int i = 0; i < 10; i++)
+                        for (int sec = 0; sec < 10; sec++)
                         {
-                            if (!_isActive) return;
-                            Thread.Sleep(100);
+                            if (!_isActive) break;
+
+                            _timeLeft = 10 - sec;
+                            UpdateUI();
+
+                            for (int step = 0; step < stepsPerSec; step++)
+                            {
+                                if (!_isActive) break;
+
+                                double elapsed = (sec * stepsPerSec + step) * dt;
+                                double desiredX = R * (Math.Cos(2 * Math.PI * f * elapsed) - 1);
+                                double desiredY = R * Math.Sin(2 * Math.PI * f * elapsed);
+
+                                int stepX = (int)Math.Round(desiredX) - accumulatedX;
+                                int stepY = (int)Math.Round(desiredY) - accumulatedY;
+
+                                if (stepX != 0 || stepY != 0)
+                                {
+                                    mouse_event(MOUSEEVENTF_MOVE, stepX, stepY, 0, 0);
+                                    accumulatedX += stepX;
+                                    accumulatedY += stepY;
+                                }
+
+                                Thread.Sleep((int)(dt * 1000));
+                            }
                         }
-                        _timeLeft--;
+                    }
+                    finally
+                    {
+                        if (accumulatedX != 0 || accumulatedY != 0)
+                        {
+                            mouse_event(MOUSEEVENTF_MOVE, -accumulatedX, -accumulatedY, 0, 0);
+                        }
                     }
                 }
             }
