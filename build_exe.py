@@ -4,7 +4,7 @@ import subprocess
 import shutil
 
 def build():
-    print("=== NoAFK Executable Build Automation ===")
+    print("=== SyncPulse Executable Build Automation ===")
     
     # 1. Setup paths
     workspace_dir = os.path.dirname(os.path.abspath(__file__))
@@ -44,7 +44,7 @@ def build():
         if os.path.exists(path):
             shutil.rmtree(path)
     
-    spec_path = os.path.join(workspace_dir, "NoAFK.spec")
+    spec_path = os.path.join(workspace_dir, "SyncPulse.spec")
     if os.path.exists(spec_path):
         os.remove(spec_path)
         
@@ -54,7 +54,7 @@ def build():
         pyinstaller_path,
         "--onefile",
         "--noconsole",
-        "--name", "NoAFK",
+        "--name", "SyncPulse",
         "app.py"
     ]
     
@@ -62,7 +62,7 @@ def build():
         subprocess.run(cmd, check=True, cwd=workspace_dir)
         print("\n==========================================")
         print("BUILD SUCCESSFUL!")
-        print(f"Executable created: {os.path.join(workspace_dir, 'dist', 'NoAFK.exe')}")
+        print(f"Executable created: {os.path.join(workspace_dir, 'dist', 'SyncPulse.exe')}")
         print("==========================================")
     except subprocess.CalledProcessError as e:
         print(f"Failed to compile application with PyInstaller: {e}")

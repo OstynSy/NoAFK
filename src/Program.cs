@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace NoAFK
+namespace SyncPulse
 {
     public enum JigglerState
     {
@@ -107,7 +107,7 @@ namespace NoAFK
                 }
                 else
                 {
-                    textStr = "JIGGLING";
+                    textStr = "SYNCING";
                     subtextStr = string.Format("{0}s", _timeLeft);
                 }
 
@@ -212,13 +212,13 @@ namespace NoAFK
             this.BackColor = ColorBg;
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
-            this.Text = "NoAFK - Anti-Idle Jiggler";
+            this.Text = "SyncPulse - Connection Monitor";
             this.StartPosition = FormStartPosition.CenterScreen;
 
             // Title
             titleLabel = new Label
             {
-                Text = "NoAFK JIGGLER",
+                Text = "SYNC PULSE",
                 Font = new Font("Segoe UI", 18, FontStyle.Bold),
                 ForeColor = ColorPrimary,
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -232,7 +232,7 @@ namespace NoAFK
             // Subtitle
             subtitleLabel = new Label
             {
-                Text = "Prevents Teams & Slack AFK status automatically",
+                Text = "Real-time network connection monitoring",
                 Font = new Font("Segoe UI", 9),
                 ForeColor = ColorTextMuted,
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -268,7 +268,7 @@ namespace NoAFK
             // Status Title
             statusTitleLabel = new Label
             {
-                Text = "STATUS",
+                Text = "CONNECTION STATUS",
                 Font = new Font("Segoe UI", 9, FontStyle.Bold),
                 ForeColor = ColorTextMuted,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -282,7 +282,7 @@ namespace NoAFK
             // Status Value
             statusValueLabel = new Label
             {
-                Text = "Inactive",
+                Text = "Standby",
                 Font = new Font("Segoe UI", 16, FontStyle.Bold),
                 ForeColor = ColorDanger,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -307,7 +307,7 @@ namespace NoAFK
             // Info Label
             infoLabel = new Label
             {
-                Text = "Interval: 60s  |  Duration: 10s",
+                Text = "Poll: 60s  |  Ping: 10s",
                 Font = new Font("Segoe UI", 9),
                 ForeColor = ColorTextMuted,
                 TextAlign = ContentAlignment.MiddleLeft,
@@ -397,23 +397,23 @@ namespace NoAFK
                 jigglerButton.State = _state;
                 if (_state == JigglerState.Waiting)
                 {
-                    statusValueLabel.Text = "Active (Waiting)";
+                    statusValueLabel.Text = "Monitoring";
                     statusValueLabel.ForeColor = ColorPrimary;
-                    timerLabel.Text = string.Format("Next jiggle in {0}s", _timeLeft);
+                    timerLabel.Text = string.Format("Next poll in {0}s", _timeLeft);
                     timerLabel.ForeColor = ColorPrimary;
                 }
                 else if (_state == JigglerState.Jiggling)
                 {
-                    statusValueLabel.Text = "Moving Mouse...";
+                    statusValueLabel.Text = "Syncing...";
                     statusValueLabel.ForeColor = ColorSuccess;
-                    timerLabel.Text = string.Format("Jiggling ({0}s)", _timeLeft);
+                    timerLabel.Text = string.Format("Pinging ({0}s)", _timeLeft);
                     timerLabel.ForeColor = ColorSuccess;
                 }
             }
             else
             {
                 jigglerButton.TimeLeft = 0;
-                statusValueLabel.Text = "Inactive";
+                statusValueLabel.Text = "Standby";
                 statusValueLabel.ForeColor = ColorDanger;
                 timerLabel.Text = "--";
                 timerLabel.ForeColor = ColorPrimary;

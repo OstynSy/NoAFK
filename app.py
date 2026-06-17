@@ -17,10 +17,10 @@ COLOR_DANGER = "#f38ba8"      # Soft Red (Inactive)
 COLOR_SURFACE = "#313244"     # Dark button face / inactive border
 COLOR_SURFACE_HOVER = "#45475a"
 
-class NoAFKApp:
+class SyncPulseApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("NoAFK - Anti-Idle Jiggler")
+        self.root.title("SyncPulse - Connection Monitor")
         self.root.geometry("360x480")
         self.root.resizable(False, False)
         self.root.configure(bg=COLOR_BG)
@@ -54,19 +54,19 @@ class NoAFKApp:
         header_frame.pack(fill="x")
 
         title_lbl = tk.Label(
-            header_frame, 
-            text="NoAFK JIGGLER", 
-            font=("Segoe UI", 18, "bold"), 
-            bg=COLOR_BG, 
+            header_frame,
+            text="SYNC PULSE",
+            font=("Segoe UI", 18, "bold"),
+            bg=COLOR_BG,
             fg=COLOR_PRIMARY
         )
         title_lbl.pack()
 
         subtitle_lbl = tk.Label(
-            header_frame, 
-            text="Prevents Teams & Slack AFK status automatically", 
-            font=("Segoe UI", 9), 
-            bg=COLOR_BG, 
+            header_frame,
+            text="Real-time network connection monitoring",
+            font=("Segoe UI", 9),
+            bg=COLOR_BG,
             fg=COLOR_TEXT_MUTED
         )
         subtitle_lbl.pack(pady=(2, 0))
@@ -109,19 +109,19 @@ class NoAFKApp:
 
         # Apply slight round border feeling with labels
         status_title = tk.Label(
-            inner_card, 
-            text="STATUS", 
-            font=("Segoe UI", 9, "bold"), 
-            bg=COLOR_CARD, 
+            inner_card,
+            text="CONNECTION STATUS",
+            font=("Segoe UI", 9, "bold"),
+            bg=COLOR_CARD,
             fg=COLOR_TEXT_MUTED
         )
         status_title.pack(anchor="w")
 
         self.status_lbl = tk.Label(
-            inner_card, 
-            text="Inactive", 
-            font=("Segoe UI", 16, "bold"), 
-            bg=COLOR_CARD, 
+            inner_card,
+            text="Standby",
+            font=("Segoe UI", 16, "bold"),
+            bg=COLOR_CARD,
             fg=COLOR_DANGER
         )
         self.status_lbl.pack(anchor="w", pady=(2, 8))
@@ -136,10 +136,10 @@ class NoAFKApp:
 
         # Settings
         cfg_lbl = tk.Label(
-            details_frame, 
-            text="Interval: 60s  |  Duration: 10s", 
-            font=("Segoe UI", 9), 
-            bg=COLOR_CARD, 
+            details_frame,
+            text="Poll: 60s  |  Ping: 10s",
+            font=("Segoe UI", 9),
+            bg=COLOR_CARD,
             fg=COLOR_TEXT_MUTED
         )
         cfg_lbl.pack(side="left")
@@ -171,7 +171,7 @@ class NoAFKApp:
                 text_str = f"{self.time_left}s"
                 subtext_str = "STOP"
             else:
-                text_str = "JIGGLING"
+                text_str = "SYNCING"
                 subtext_str = f"{self.time_left}s"
             
             # Subtle glow effect if active and hovering
@@ -220,7 +220,7 @@ class NoAFKApp:
         self.state = "waiting"
         self.time_left = 60
         
-        self.status_lbl.configure(text="Active (Waiting)", fg=COLOR_PRIMARY)
+        self.status_lbl.configure(text="Monitoring", fg=COLOR_PRIMARY)
         self.draw_button()
         
         # Start background jiggler thread
@@ -233,7 +233,7 @@ class NoAFKApp:
         self.state = "idle"
         self.time_left = 0
         
-        self.status_lbl.configure(text="Inactive", fg=COLOR_DANGER)
+        self.status_lbl.configure(text="Standby", fg=COLOR_DANGER)
         self.timer_lbl.configure(text="--", fg=COLOR_PRIMARY)
         self.draw_button()
 
@@ -255,7 +255,7 @@ class NoAFKApp:
                 if self.stop_event.is_set() or not self.is_active:
                     return
                 # Update status safely on main thread
-                self.root.after(0, self.update_ui_state, f"Next jiggle in {self.time_left}s", COLOR_PRIMARY, f"Active (Waiting)")
+                self.root.after(0, self.update_ui_state, f"Next poll in {self.time_left}s", COLOR_PRIMARY, "Monitoring")
                 self.stop_event.wait(1.0)
                 self.time_left -= 1
                 
@@ -281,7 +281,7 @@ class NoAFKApp:
                         break
                     
                     self.time_left = 10 - sec
-                    self.root.after(0, self.update_ui_state, f"Jiggling ({self.time_left}s)", COLOR_SUCCESS, "Moving Mouse...")
+                    self.root.after(0, self.update_ui_state, f"Pinging ({self.time_left}s)", COLOR_SUCCESS, "Syncing...")
                     
                     for step in range(steps_per_sec):
                         if self.stop_event.is_set() or not self.is_active:
@@ -349,7 +349,7 @@ class NoAFKApp:
 
 if __name__ == "__main__":
     root = tk.Tk()
-    app = NoAFKApp(root)
+    app = SyncPulseApp(root)
     
     # Simple trick to center the window on the screen
     root.update_idletasks()
