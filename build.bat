@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 echo ==========================================
-echo       SyncPulse Standalone Build Script
+echo       Leo Standalone Build Script
 echo ==========================================
 
 :: Initialize compiler path variable
@@ -38,13 +38,13 @@ if not defined CSC_PATH (
 echo Found C# compiler at: !CSC_PATH!
 echo Compiling source code...
 
-!CSC_PATH! /target:winexe /out:SyncPulse.exe /nologo src\Program.cs
+!CSC_PATH! /target:winexe /out:Leo.exe /nologo src\Program.cs
 
 if !errorlevel! equ 0 (
     echo.
     echo ==========================================
     echo BUILD SUCCESSFUL!
-    echo Executable created: SyncPulse.exe
+    echo Executable created: Leo.exe
     echo ==========================================
 ) else (
     echo.

@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace SyncPulse
+namespace Leo
 {
     public enum JigglerState
     {
@@ -212,13 +212,13 @@ namespace SyncPulse
             this.BackColor = ColorBg;
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
-            this.Text = "SyncPulse - Connection Monitor";
+            this.Text = "Leo - Connection Monitor";
             this.StartPosition = FormStartPosition.CenterScreen;
 
             // Title
             titleLabel = new Label
             {
-                Text = "SYNC PULSE",
+                Text = "LEO",
                 Font = new Font("Segoe UI", 18, FontStyle.Bold),
                 ForeColor = ColorPrimary,
                 TextAlign = ContentAlignment.MiddleCenter,

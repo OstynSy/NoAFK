@@ -17,10 +17,10 @@ COLOR_DANGER = "#f38ba8"      # Soft Red (Inactive)
 COLOR_SURFACE = "#313244"     # Dark button face / inactive border
 COLOR_SURFACE_HOVER = "#45475a"
 
-class SyncPulseApp:
+class LeoApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("SyncPulse - Connection Monitor")
+        self.root.title("Leo - Connection Monitor")
         self.root.geometry("360x480")
         self.root.resizable(False, False)
         self.root.configure(bg=COLOR_BG)
@@ -55,7 +55,7 @@ class SyncPulseApp:
 
         title_lbl = tk.Label(
             header_frame,
-            text="SYNC PULSE",
+            text="LEO",
             font=("Segoe UI", 18, "bold"),
             bg=COLOR_BG,
             fg=COLOR_PRIMARY
@@ -349,7 +349,7 @@ class SyncPulseApp:
 
 if __name__ == "__main__":
     root = tk.Tk()
-    app = SyncPulseApp(root)
+    app = LeoApp(root)
     
     # Simple trick to center the window on the screen
     root.update_idletasks()
