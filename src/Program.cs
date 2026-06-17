@@ -165,6 +165,60 @@ namespace Leo
         }
     }
 
+    public class SunControl : Control
+    {
+        private static readonly Color SunColor = Color.FromArgb(249, 226, 175);
+        private static readonly Color RayColor = Color.FromArgb(250, 179, 135);
+        private static readonly Color BgColor = Color.FromArgb(30, 30, 46);
+
+        public SunControl()
+        {
+            this.Size = new Size(50, 50);
+            this.DoubleBuffered = true;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var bg = new SolidBrush(BgColor))
+                g.FillRectangle(bg, ClientRectangle);
+
+            float cx = Width / 2f, cy = Height / 2f;
+            float radius = Math.Min(Width, Height) * 0.32f;
+
+            using (var rayPen = new Pen(RayColor, 3f))
+            {
+                rayPen.StartCap = LineCap.Round;
+                rayPen.EndCap = LineCap.Round;
+                for (int i = 0; i < 8; i++)
+                {
+                    double a = Math.PI * 2 * i / 8 - Math.PI / 2;
+                    float x1 = cx + (radius + 3) * (float)Math.Cos(a);
+                    float y1 = cy + (radius + 3) * (float)Math.Sin(a);
+                    float x2 = cx + (radius + 11) * (float)Math.Cos(a);
+                    float y2 = cy + (radius + 11) * (float)Math.Sin(a);
+                    g.DrawLine(rayPen, x1, y1, x2, y2);
+                }
+            }
+
+            using (var sunBrush = new SolidBrush(SunColor))
+                g.FillEllipse(sunBrush, cx - radius, cy - radius, radius * 2, radius * 2);
+
+            float eyeR = radius * 0.12f;
+            float ex1 = cx - radius * 0.3f, ex2 = cx + radius * 0.3f, ey = cy - radius * 0.18f;
+            using (var bgBrush = new SolidBrush(BgColor))
+            {
+                g.FillEllipse(bgBrush, ex1 - eyeR, ey - eyeR, eyeR * 2, eyeR * 2);
+                g.FillEllipse(bgBrush, ex2 - eyeR, ey - eyeR, eyeR * 2, eyeR * 2);
+            }
+
+            using (var smilePen = new Pen(BgColor, 2f))
+                g.DrawArc(smilePen, cx - radius * 0.45f, cy - radius * 0.05f,
+                          radius * 0.9f, radius * 0.55f, 20, 140);
+        }
+    }
+
     public class MainForm : Form
     {
         // Win32 API to simulate mouse movements
@@ -214,6 +268,17 @@ namespace Leo
             this.MaximizeBox = false;
             this.Text = "Leo - Connection Monitor";
             this.StartPosition = FormStartPosition.CenterScreen;
+            this.Icon = CreateSunIcon();
+
+            // Sun icon
+            var sunControl = new SunControl
+            {
+                Left = (360 - 50) / 2,
+                Top = 10,
+                Width = 50,
+                Height = 50
+            };
+            this.Controls.Add(sunControl);
 
             // Title
             titleLabel = new Label
@@ -223,9 +288,9 @@ namespace Leo
                 ForeColor = ColorPrimary,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Left = 0,
-                Top = 20,
+                Top = 65,
                 Width = 360,
-                Height = 35
+                Height = 30
             };
             this.Controls.Add(titleLabel);
 
@@ -237,9 +302,9 @@ namespace Leo
                 ForeColor = ColorTextMuted,
                 TextAlign = ContentAlignment.MiddleCenter,
                 Left = 0,
-                Top = 55,
+                Top = 97,
                 Width = 360,
-                Height = 20
+                Height = 18
             };
             this.Controls.Add(subtitleLabel);
 
@@ -247,7 +312,7 @@ namespace Leo
             jigglerButton = new JigglerButton
             {
                 Left = (360 - 160) / 2,
-                Top = 120,
+                Top = 122,
                 Width = 160,
                 Height = 160
             };
@@ -499,6 +564,35 @@ namespace Leo
             {
                 // Clean exit
             }
+        }
+
+        private static Icon CreateSunIcon()
+        {
+            var bmp = new Bitmap(32, 32);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.FromArgb(30, 30, 46));
+                float cx = 16, cy = 16, radius = 8f;
+                var sunColor = Color.FromArgb(249, 226, 175);
+                var rayColor = Color.FromArgb(250, 179, 135);
+                using (var pen = new Pen(rayColor, 2f))
+                {
+                    pen.StartCap = LineCap.Round;
+                    pen.EndCap = LineCap.Round;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        double a = Math.PI * 2 * i / 8 - Math.PI / 2;
+                        g.DrawLine(pen,
+                            cx + (radius + 2) * (float)Math.Cos(a),
+                            cy + (radius + 2) * (float)Math.Sin(a),
+                            cx + (radius + 5) * (float)Math.Cos(a),
+                            cy + (radius + 5) * (float)Math.Sin(a));
+                    }
+                }
+                g.FillEllipse(new SolidBrush(sunColor), cx - radius, cy - radius, radius * 2, radius * 2);
+            }
+            return Icon.FromHandle(bmp.GetHicon());
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
