@@ -48,21 +48,45 @@ def build():
     if os.path.exists(spec_path):
         os.remove(spec_path)
         
-    # 5. Run PyInstaller
+    # 5. Convert icon.png to icon.ico for embedding in exe
+    icon_png = os.path.join(workspace_dir, "icon.png")
+    icon_ico = os.path.join(workspace_dir, "icon.ico")
+    if os.path.exists(icon_png):
+        print("Converting icon.png to icon.ico...")
+        try:
+            python_path = os.path.join(venv_dir, "Scripts", "python.exe")
+            subprocess.run([python_path, "-m", "pip", "install", "Pillow"], check=True, cwd=workspace_dir)
+            subprocess.run([python_path, "-c",
+                "from PIL import Image; img=Image.open('icon.png'); "
+                "img.save('icon.ico', format='ICO', sizes=[(256,256),(64,64),(32,32),(16,16)])"],
+                check=True, cwd=workspace_dir)
+            print("Icon converted successfully.")
+        except subprocess.CalledProcessError as e:
+            print(f"Warning: Could not convert icon: {e}. Building without embedded icon.")
+            icon_ico = None
+
+    # 6. Run PyInstaller
     print("Compiling app.py with PyInstaller...")
     cmd = [
         pyinstaller_path,
         "--onefile",
         "--noconsole",
         "--name", "Leo",
-        "app.py"
+        "--add-data", f"icon.png{os.pathsep}.",
     ]
+    if icon_ico and os.path.exists(icon_ico):
+        cmd += ["--icon", icon_ico]
+    cmd.append("app.py")
     
     try:
         subprocess.run(cmd, check=True, cwd=workspace_dir)
+        # Copy icon.png next to the exe so it loads at runtime
+        dist_dir = os.path.join(workspace_dir, "dist")
+        if os.path.exists(icon_png):
+            shutil.copy(icon_png, os.path.join(dist_dir, "icon.png"))
         print("\n==========================================")
         print("BUILD SUCCESSFUL!")
-        print(f"Executable created: {os.path.join(workspace_dir, 'dist', 'Leo.exe')}")
+        print(f"Executable created: {os.path.join(dist_dir, 'Leo.exe')}")
         print("==========================================")
     except subprocess.CalledProcessError as e:
         print(f"Failed to compile application with PyInstaller: {e}")

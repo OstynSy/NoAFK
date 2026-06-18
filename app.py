@@ -4,6 +4,7 @@ import ctypes
 import threading
 import time
 import sys
+import os
 import math
 
 # Color Palette (Catppuccin Mocha inspired)
@@ -36,9 +37,10 @@ class LeoApp:
 
         # Configure window icon/style
         self.setup_styles()
+        self._icon_img = self._load_icon()
         self.build_ui()
-        self.sun_icon = self._make_sun_image(32)
-        self.root.wm_iconphoto(True, self.sun_icon)
+        if self._icon_img:
+            self.root.wm_iconphoto(True, self._icon_img)
 
         # Handle window closing cleanly
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
@@ -50,65 +52,24 @@ class LeoApp:
         style.configure("TFrame", background=COLOR_BG)
         style.configure("Card.TFrame", background=COLOR_CARD, relief="flat")
 
-    def _draw_sun_face(self, canvas, cx, cy, radius):
-        sun_color = "#f9e2af"
-        ray_color = "#fab387"
-        for i in range(8):
-            a = math.pi * 2 * i / 8 - math.pi / 2
-            x1 = cx + (radius + 3) * math.cos(a)
-            y1 = cy + (radius + 3) * math.sin(a)
-            x2 = cx + (radius + 11) * math.cos(a)
-            y2 = cy + (radius + 11) * math.sin(a)
-            canvas.create_line(x1, y1, x2, y2, fill=ray_color, width=3, capstyle="round")
-        canvas.create_oval(cx - radius, cy - radius, cx + radius, cy + radius, fill=sun_color, outline="")
-        eye_r = max(1, round(radius * 0.12))
-        ex1, ex2, ey = cx - radius * 0.3, cx + radius * 0.3, cy - radius * 0.18
-        canvas.create_oval(ex1 - eye_r, ey - eye_r, ex1 + eye_r, ey + eye_r, fill=COLOR_BG, outline="")
-        canvas.create_oval(ex2 - eye_r, ey - eye_r, ex2 + eye_r, ey + eye_r, fill=COLOR_BG, outline="")
-        canvas.create_arc(cx - radius * 0.45, cy - radius * 0.05,
-                          cx + radius * 0.45, cy + radius * 0.5,
-                          start=200, extent=-160, outline=COLOR_BG, width=2, style="arc")
-
-    def _make_sun_image(self, size=32):
-        img = tk.PhotoImage(width=size, height=size)
-        cx = cy = size / 2
-        R = size * 0.28
-        ray_inner, ray_outer = R + 1, R + size * 0.18
-        ray_half = 0.28
-        sun_color, ray_color = "#f9e2af", "#fab387"
-        rows = []
-        for y in range(size):
-            row = []
-            for x in range(size):
-                dx, dy = x - cx, y - cy
-                dist = math.sqrt(dx * dx + dy * dy)
-                if dist <= R:
-                    row.append(sun_color)
-                elif ray_inner <= dist <= ray_outer:
-                    ang = math.atan2(dy, dx)
-                    in_ray = False
-                    for i in range(8):
-                        ra = math.pi * 2 * i / 8
-                        diff = (ang - ra) % (math.pi * 2)
-                        diff = min(diff, math.pi * 2 - diff)
-                        if diff < ray_half:
-                            in_ray = True
-                            break
-                    row.append(ray_color if in_ray else COLOR_BG)
-                else:
-                    row.append(COLOR_BG)
-            rows.append("{" + " ".join(row) + "}")
-        img.put(" ".join(rows))
-        return img
+    def _load_icon(self):
+        try:
+            base_dir = sys._MEIPASS if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__))
+            return tk.PhotoImage(file=os.path.join(base_dir, "icon.png"))
+        except Exception:
+            return None
 
     def build_ui(self):
         # Header Section
         header_frame = ttk.Frame(self.root, padding=(20, 15, 20, 5))
         header_frame.pack(fill="x")
 
-        sun_canvas = tk.Canvas(header_frame, width=50, height=50, bg=COLOR_BG, highlightthickness=0)
-        sun_canvas.pack()
-        self._draw_sun_face(sun_canvas, 25, 25, 16)
+        if self._icon_img:
+            factor = max(1, self._icon_img.width() // 60)
+            icon_small = self._icon_img.subsample(factor, factor)
+            icon_lbl = tk.Label(header_frame, image=icon_small, bg=COLOR_BG)
+            icon_lbl._img_ref = icon_small
+            icon_lbl.pack()
 
         title_lbl = tk.Label(
             header_frame,
