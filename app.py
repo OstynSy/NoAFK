@@ -6,6 +6,109 @@ import time
 import sys
 import os
 import math
+import subprocess
+from datetime import datetime
+
+# Automatic start defaults
+DEFAULT_AUTO_START_ENABLED = True
+DEFAULT_AUTO_START_HOUR = 8
+DEFAULT_AUTO_START_MINUTE = 45
+
+WINDOW_WIDTH = 360
+
+
+def get_base_dir():
+    """Directory the app is running from, whether frozen or run as a script."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def find_repo_dir():
+    """Nearest parent directory containing a .git folder, or None."""
+    current = get_base_dir()
+    while True:
+        if os.path.isdir(os.path.join(current, ".git")):
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+
+
+def first_line(text):
+    """First non-empty line of command output, trimmed for display."""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line:
+            return line[:80]
+    return ""
+
+
+def get_settings_path():
+    """Location of the persisted user settings file."""
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        base_dir = os.path.join(appdata, "Leo")
+    else:
+        base_dir = os.path.join(os.path.expanduser("~"), ".leo")
+    return os.path.join(base_dir, "settings.cfg")
+
+
+def parse_time(value):
+    """Parse 'HH:MM' into an (hour, minute) tuple, or None if invalid."""
+    try:
+        hour_str, _, minute_str = str(value).strip().partition(":")
+        hour = int(hour_str)
+        minute = int(minute_str)
+    except (ValueError, AttributeError):
+        return None
+    if 0 <= hour <= 23 and 0 <= minute <= 59:
+        return hour, minute
+    return None
+
+
+def load_settings():
+    """Read settings from disk, falling back to defaults for anything missing."""
+    settings = {
+        "auto_start_enabled": DEFAULT_AUTO_START_ENABLED,
+        "auto_start_hour": DEFAULT_AUTO_START_HOUR,
+        "auto_start_minute": DEFAULT_AUTO_START_MINUTE,
+    }
+    try:
+        with open(get_settings_path(), "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                key = key.strip()
+                value = value.strip()
+                if key == "auto_start_enabled":
+                    settings["auto_start_enabled"] = value.lower() in ("1", "true", "yes", "on")
+                elif key == "auto_start_time":
+                    parsed = parse_time(value)
+                    if parsed:
+                        settings["auto_start_hour"], settings["auto_start_minute"] = parsed
+    except OSError:
+        pass
+    return settings
+
+
+def save_settings(settings):
+    """Persist settings to disk; failures are non-fatal."""
+    path = get_settings_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("# Leo settings\n")
+            fh.write("auto_start_enabled={}\n".format(
+                "true" if settings["auto_start_enabled"] else "false"))
+            fh.write("auto_start_time={:02d}:{:02d}\n".format(
+                settings["auto_start_hour"], settings["auto_start_minute"]))
+    except OSError as e:
+        print(f"Error saving settings: {e}", file=sys.stderr)
+
 
 # Color Palette (Catppuccin Mocha inspired)
 COLOR_BG = "#1e1e2e"          # Base background
@@ -22,7 +125,6 @@ class LeoApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Leo - Connection Monitor")
-        self.root.geometry("360x480")
         self.root.resizable(False, False)
         self.root.configure(bg=COLOR_BG)
 
@@ -35,12 +137,32 @@ class LeoApp:
         self.pulse_phase = 0
         self.jitter_direction = 1
 
+        # Automatic start settings
+        self.settings = load_settings()
+        self.auto_start_var = tk.BooleanVar(value=self.settings["auto_start_enabled"])
+        self.hour_var = tk.StringVar(value="{:02d}".format(self.settings["auto_start_hour"]))
+        self.minute_var = tk.StringVar(value="{:02d}".format(self.settings["auto_start_minute"]))
+        self._last_schedule_check = datetime.now()
+
+        # The scheduled start card stays hidden until the title is double clicked
+        self.auto_card_visible = False
+        self.update_in_progress = False
+
         # Configure window icon/style
         self.setup_styles()
         self._icon_img = self._load_icon()
         self.build_ui()
+        self.fit_window_height()
         if self._icon_img:
             self.root.wm_iconphoto(True, self._icon_img)
+
+        # React to setting changes once the widgets exist
+        self.auto_start_var.trace_add("write", self.on_settings_changed)
+        self.hour_var.trace_add("write", self.on_settings_changed)
+        self.minute_var.trace_add("write", self.on_settings_changed)
+
+        # Watch the clock for the scheduled automatic start
+        self.check_auto_start()
 
         # Handle window closing cleanly
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
@@ -89,6 +211,11 @@ class LeoApp:
         )
         subtitle_lbl.pack(pady=(2, 0))
 
+        # Double clicking the title reveals the hidden scheduled start settings
+        title_lbl.bind("<Double-Button-1>", self.toggle_auto_start_card)
+        if self._icon_img:
+            icon_lbl.bind("<Double-Button-1>", self.toggle_auto_start_card)
+
         # Main Central Control Button (Canvas-based custom circular button)
         btn_frame = ttk.Frame(self.root, padding=10)
         btn_frame.pack(expand=True)
@@ -111,8 +238,14 @@ class LeoApp:
         self.btn_canvas.bind("<Enter>", lambda e: self.draw_button(hover=True))
         self.btn_canvas.bind("<Leave>", lambda e: self.draw_button(hover=False))
 
+        # Update Section (packed first so it sits at the very bottom)
+        self.build_update_row()
+
+        # Auto-Start Settings Section (hidden by default, sits above the update row)
+        self.build_auto_start_card()
+
         # Info Card Section
-        card_frame = ttk.Frame(self.root, padding=(20, 10, 20, 20))
+        card_frame = ttk.Frame(self.root, padding=(20, 10, 20, 10))
         card_frame.pack(fill="x", side="bottom")
 
         # Inner container for padding / background
@@ -174,6 +307,286 @@ class LeoApp:
 
         # Start animation updater for state-specific visual feedback (like pulsing glow)
         self.update_pulse_animation()
+
+    def build_update_row(self):
+        """Row with the manual update button and its last result."""
+        update_frame = ttk.Frame(self.root, padding=(20, 0, 20, 15))
+        update_frame.pack(fill="x", side="bottom")
+        self.update_frame = update_frame
+
+        self.update_btn = tk.Button(
+            update_frame,
+            text="Check for updates",
+            font=("Segoe UI", 9),
+            bg=COLOR_SURFACE,
+            fg=COLOR_TEXT,
+            activebackground=COLOR_SURFACE_HOVER,
+            activeforeground=COLOR_TEXT,
+            disabledforeground=COLOR_TEXT_MUTED,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=6,
+            highlightthickness=0,
+            cursor="hand2",
+            command=self.check_for_updates
+        )
+        self.update_btn.pack(side="left")
+
+        self.update_status_lbl = tk.Label(
+            update_frame,
+            text="",
+            font=("Segoe UI", 8),
+            bg=COLOR_BG,
+            fg=COLOR_TEXT_MUTED,
+            anchor="e",
+            justify="right",
+            wraplength=180
+        )
+        self.update_status_lbl.pack(side="right", fill="x", expand=True, padx=(10, 0))
+
+    def check_for_updates(self):
+        """Pull the latest revision from the git remote, off the UI thread."""
+        if self.update_in_progress:
+            return
+
+        self.update_in_progress = True
+        self.update_btn.configure(state="disabled", text="Checking...")
+        self.update_status_lbl.configure(text="Contacting remote...", fg=COLOR_TEXT_MUTED)
+
+        threading.Thread(target=self.run_update, daemon=True).start()
+
+    def run_update(self):
+        """Background worker performing the actual git pull."""
+        repo_dir = find_repo_dir()
+        if not repo_dir:
+            self.root.after(0, self.finish_update, "No repository found", COLOR_DANGER)
+            return
+
+        # Hide the console window that git would otherwise flash on Windows
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        try:
+            result = subprocess.run(
+                ["git", "pull", "--ff-only"],
+                cwd=repo_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+                timeout=120,
+                creationflags=creation_flags
+            )
+        except FileNotFoundError:
+            self.root.after(0, self.finish_update, "Git is not installed", COLOR_DANGER)
+            return
+        except subprocess.TimeoutExpired:
+            self.root.after(0, self.finish_update, "Update timed out", COLOR_DANGER)
+            return
+        except OSError as e:
+            self.root.after(0, self.finish_update, f"Update failed: {e}", COLOR_DANGER)
+            return
+
+        if result.returncode != 0:
+            message = first_line(result.stderr) or first_line(result.stdout) or "Update failed"
+            self.root.after(0, self.finish_update, message, COLOR_DANGER)
+        elif "up to date" in result.stdout.lower():
+            self.root.after(0, self.finish_update, "Already up to date", COLOR_SUCCESS)
+        else:
+            self.root.after(0, self.finish_update, "Updated - restart to apply", COLOR_SUCCESS)
+
+    def finish_update(self, message, color):
+        """Report the outcome of an update attempt back on the UI thread."""
+        self.update_in_progress = False
+        self.update_btn.configure(state="normal", text="Check for updates")
+        self.update_status_lbl.configure(text=message, fg=color)
+
+    def toggle_auto_start_card(self, _event=None):
+        """Show or hide the scheduled start settings (hidden by default)."""
+        if self.auto_card_visible:
+            self.auto_frame.pack_forget()
+            self.auto_card_visible = False
+        else:
+            # Packed after the update row so it lands directly above it
+            self.auto_frame.pack(fill="x", side="bottom", after=self.update_frame)
+            self.auto_card_visible = True
+        self.fit_window_height()
+
+    def fit_window_height(self):
+        """Resize the fixed-width window to exactly fit the visible sections."""
+        self.root.update_idletasks()
+        self.root.geometry("{}x{}".format(WINDOW_WIDTH, self.root.winfo_reqheight()))
+
+    def build_auto_start_card(self):
+        """Card holding the scheduled automatic start settings."""
+        auto_frame = ttk.Frame(self.root, padding=(20, 0, 20, 20))
+        self.auto_frame = auto_frame
+
+        inner_card = tk.Frame(auto_frame, bg=COLOR_CARD, bd=0, padx=15, pady=15)
+        inner_card.pack(fill="both", expand=True)
+
+        # Header row: title + enable toggle
+        header_row = tk.Frame(inner_card, bg=COLOR_CARD)
+        header_row.pack(fill="x")
+
+        auto_title = tk.Label(
+            header_row,
+            text="SCHEDULED START",
+            font=("Segoe UI", 9, "bold"),
+            bg=COLOR_CARD,
+            fg=COLOR_TEXT_MUTED
+        )
+        auto_title.pack(side="left")
+
+        enable_chk = tk.Checkbutton(
+            header_row,
+            text="Enabled",
+            variable=self.auto_start_var,
+            font=("Segoe UI", 9),
+            bg=COLOR_CARD,
+            fg=COLOR_TEXT,
+            activebackground=COLOR_CARD,
+            activeforeground=COLOR_TEXT,
+            selectcolor=COLOR_SURFACE,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2"
+        )
+        enable_chk.pack(side="right")
+
+        # Time picker row
+        time_row = tk.Frame(inner_card, bg=COLOR_CARD)
+        time_row.pack(fill="x", pady=(8, 0))
+
+        time_lbl = tk.Label(
+            time_row,
+            text="Start at",
+            font=("Segoe UI", 9),
+            bg=COLOR_CARD,
+            fg=COLOR_TEXT_MUTED
+        )
+        time_lbl.pack(side="left")
+
+        vcmd = (self.root.register(self._validate_time_part), "%P")
+
+        spin_opts = dict(
+            width=3,
+            font=("Segoe UI", 11, "bold"),
+            bg=COLOR_SURFACE,
+            fg=COLOR_TEXT,
+            buttonbackground=COLOR_SURFACE,
+            readonlybackground=COLOR_SURFACE,
+            insertbackground=COLOR_TEXT,
+            highlightthickness=0,
+            relief="flat",
+            justify="center",
+            validate="key",
+            validatecommand=vcmd
+        )
+
+        self.hour_spin = tk.Spinbox(
+            time_row, from_=0, to=23, wrap=True, format="%02.0f",
+            textvariable=self.hour_var, **spin_opts
+        )
+        self.hour_spin.pack(side="left", padx=(8, 0))
+
+        colon_lbl = tk.Label(
+            time_row,
+            text=":",
+            font=("Segoe UI", 11, "bold"),
+            bg=COLOR_CARD,
+            fg=COLOR_TEXT
+        )
+        colon_lbl.pack(side="left", padx=2)
+
+        self.minute_spin = tk.Spinbox(
+            time_row, from_=0, to=59, wrap=True, format="%02.0f",
+            textvariable=self.minute_var, **spin_opts
+        )
+        self.minute_spin.pack(side="left")
+
+        hint_lbl = tk.Label(
+            time_row,
+            text="(24h)",
+            font=("Segoe UI", 8),
+            bg=COLOR_CARD,
+            fg=COLOR_TEXT_MUTED
+        )
+        hint_lbl.pack(side="left", padx=(6, 0))
+
+        # Human readable summary of the next scheduled start
+        self.auto_status_lbl = tk.Label(
+            inner_card,
+            text="",
+            font=("Segoe UI", 9),
+            bg=COLOR_CARD,
+            fg=COLOR_TEXT_MUTED,
+            anchor="w"
+        )
+        self.auto_status_lbl.pack(fill="x", pady=(8, 0))
+
+        self.update_auto_start_hint()
+
+    def _validate_time_part(self, proposed):
+        """Allow only up to two digits inside the hour/minute boxes."""
+        return proposed == "" or (proposed.isdigit() and len(proposed) <= 2)
+
+    def get_auto_start_time(self):
+        """Current hour/minute from the UI, or None while it is incomplete/invalid."""
+        return parse_time("{}:{}".format(self.hour_var.get() or "", self.minute_var.get() or ""))
+
+    def on_settings_changed(self, *_args):
+        """Persist the auto-start settings whenever the user edits them."""
+        parsed = self.get_auto_start_time()
+        if parsed:
+            self.settings["auto_start_hour"], self.settings["auto_start_minute"] = parsed
+        self.settings["auto_start_enabled"] = bool(self.auto_start_var.get())
+        save_settings(self.settings)
+        self.update_auto_start_hint()
+
+    def update_auto_start_hint(self):
+        """Refresh the label describing when the next automatic start happens."""
+        if not hasattr(self, "auto_status_lbl"):
+            return
+
+        parsed = self.get_auto_start_time()
+        if not parsed:
+            self.auto_status_lbl.configure(text="Enter a valid time (00:00 - 23:59)", fg=COLOR_DANGER)
+            return
+
+        hour, minute = parsed
+        if not self.auto_start_var.get():
+            self.auto_status_lbl.configure(text="Automatic start is off", fg=COLOR_TEXT_MUTED)
+            return
+
+        if self.is_active:
+            self.auto_status_lbl.configure(text="Already running", fg=COLOR_SUCCESS)
+            return
+
+        now = datetime.now()
+        scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        when = "today" if scheduled > now else "tomorrow"
+        self.auto_status_lbl.configure(
+            text="Starts automatically {} at {:02d}:{:02d}".format(when, hour, minute),
+            fg=COLOR_PRIMARY
+        )
+
+    def check_auto_start(self):
+        """Start automatically once the clock crosses the configured time."""
+        now = datetime.now()
+        last_check = self._last_schedule_check
+        self._last_schedule_check = now
+
+        parsed = self.get_auto_start_time()
+        if parsed and self.auto_start_var.get() and not self.is_active:
+            hour, minute = parsed
+            scheduled = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            # Fire only when this tick crosses the scheduled moment, so a manual
+            # stop right after an automatic start is not immediately undone.
+            if last_check < scheduled <= now:
+                self.start_prevention()
+
+        self.update_auto_start_hint()
+        self.root.after(1000, self.check_auto_start)
 
     def draw_button(self, hover=False):
         self.btn_canvas.delete("all")
@@ -240,7 +653,8 @@ class LeoApp:
         
         self.status_lbl.configure(text="Monitoring", fg=COLOR_PRIMARY)
         self.draw_button()
-        
+        self.update_auto_start_hint()
+
         # Start background jiggler thread
         self.thread = threading.Thread(target=self.jiggler_loop, daemon=True)
         self.thread.start()
@@ -254,6 +668,7 @@ class LeoApp:
         self.status_lbl.configure(text="Standby", fg=COLOR_DANGER)
         self.timer_lbl.configure(text="--", fg=COLOR_PRIMARY)
         self.draw_button()
+        self.update_auto_start_hint()
 
     def move_mouse(self, dx, dy):
         """Native Windows API to move mouse relative to current position"""

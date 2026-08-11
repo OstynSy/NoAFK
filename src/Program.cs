@@ -1,14 +1,109 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
 namespace Leo
 {
+    /// <summary>
+    /// Persisted user settings, stored as simple key=value pairs in %APPDATA%\Leo\settings.cfg.
+    /// </summary>
+    internal static class Settings
+    {
+        public const bool DefaultAutoStartEnabled = true;
+        public const int DefaultAutoStartHour = 8;
+        public const int DefaultAutoStartMinute = 45;
+
+        public static bool AutoStartEnabled = DefaultAutoStartEnabled;
+        public static int AutoStartHour = DefaultAutoStartHour;
+        public static int AutoStartMinute = DefaultAutoStartMinute;
+
+        private static string GetPath()
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Leo");
+            return Path.Combine(dir, "settings.cfg");
+        }
+
+        public static void Load()
+        {
+            try
+            {
+                string path = GetPath();
+                if (!File.Exists(path)) return;
+
+                foreach (string rawLine in File.ReadAllLines(path))
+                {
+                    string line = rawLine.Trim();
+                    int separator = line.IndexOf('=');
+                    if (line.Length == 0 || line.StartsWith("#") || separator < 0) continue;
+
+                    string key = line.Substring(0, separator).Trim();
+                    string value = line.Substring(separator + 1).Trim();
+
+                    if (key == "auto_start_enabled")
+                    {
+                        string lowered = value.ToLowerInvariant();
+                        AutoStartEnabled = lowered == "1" || lowered == "true"
+                            || lowered == "yes" || lowered == "on";
+                    }
+                    else if (key == "auto_start_time")
+                    {
+                        int hour, minute;
+                        if (TryParseTime(value, out hour, out minute))
+                        {
+                            AutoStartHour = hour;
+                            AutoStartMinute = minute;
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Unreadable settings simply fall back to the defaults
+            }
+        }
+
+        public static void Save()
+        {
+            try
+            {
+                string path = GetPath();
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.WriteAllLines(path, new string[]
+                {
+                    "# Leo settings",
+                    "auto_start_enabled=" + (AutoStartEnabled ? "true" : "false"),
+                    string.Format("auto_start_time={0:00}:{1:00}", AutoStartHour, AutoStartMinute)
+                });
+            }
+            catch (Exception)
+            {
+                // Saving is best effort; the running session keeps its values
+            }
+        }
+
+        public static bool TryParseTime(string value, out int hour, out int minute)
+        {
+            hour = 0;
+            minute = 0;
+            if (string.IsNullOrEmpty(value)) return false;
+
+            string[] parts = value.Split(':');
+            if (parts.Length != 2) return false;
+            if (!int.TryParse(parts[0].Trim(), out hour)) return false;
+            if (!int.TryParse(parts[1].Trim(), out minute)) return false;
+
+            return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+        }
+    }
+
     public enum JigglerState
     {
         Idle,
@@ -194,6 +289,15 @@ namespace Leo
         private Panel dividerPanel;
         private Label infoLabel;
         private Label timerLabel;
+        private Panel autoStartPanel;
+        private Label autoStartTitleLabel;
+        private CheckBox autoStartCheckBox;
+        private Label autoStartTimeLabel;
+        private NumericUpDown hourInput;
+        private NumericUpDown minuteInput;
+        private Label autoStartHintLabel;
+        private Button updateButton;
+        private Label updateStatusLabel;
 
         // State
         private bool _isActive = false;
@@ -201,15 +305,20 @@ namespace Leo
         private int _timeLeft = 0;
         private Thread _jigglerThread;
         private System.Windows.Forms.Timer _pulseTimer;
+        private System.Windows.Forms.Timer _scheduleTimer;
+        private DateTime _lastScheduleCheck;
+        private bool _autoStartPanelVisible = false;
+        private bool _updateInProgress = false;
 
         public MainForm()
         {
+            Settings.Load();
             InitializeComponent();
         }
 
         private void InitializeComponent()
         {
-            this.ClientSize = new Size(360, 480);
+            this.ClientSize = new Size(360, 510);
             this.BackColor = ColorBg;
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -234,6 +343,7 @@ namespace Leo
                         BackColor = ColorBg,
                         SizeMode = PictureBoxSizeMode.StretchImage
                     };
+                    picBox.DoubleClick += (s, e) => ToggleAutoStartPanel();
                     this.Controls.Add(picBox);
                 }
                 catch { }
@@ -251,6 +361,8 @@ namespace Leo
                 Width = 360,
                 Height = 30
             };
+            // Double clicking the title reveals the hidden scheduled start settings
+            titleLabel.DoubleClick += (s, e) => ToggleAutoStartPanel();
             this.Controls.Add(titleLabel);
 
             // Subtitle
@@ -356,6 +468,179 @@ namespace Leo
             };
             cardPanel.Controls.Add(timerLabel);
 
+            // Update Row
+            updateButton = new Button
+            {
+                Text = "Check for updates",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorText,
+                BackColor = ColorSurface,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Left = 20,
+                Top = 465,
+                Width = 150,
+                Height = 30
+            };
+            updateButton.FlatAppearance.BorderSize = 0;
+            updateButton.Click += (s, e) => CheckForUpdates();
+            this.Controls.Add(updateButton);
+
+            updateStatusLabel = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleRight,
+                Left = 180,
+                Top = 469,
+                Width = 160,
+                Height = 22
+            };
+            this.Controls.Add(updateStatusLabel);
+
+            // Auto-Start Settings Panel (hidden until the title is double clicked)
+            autoStartPanel = new Panel
+            {
+                BackColor = ColorCard,
+                Left = 20,
+                Top = 460,
+                Width = 320,
+                Height = 95,
+                Visible = false
+            };
+            this.Controls.Add(autoStartPanel);
+
+            autoStartTitleLabel = new Label
+            {
+                Text = "SCHEDULED START",
+                Font = new Font("Segoe UI", 9, FontStyle.Bold),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Left = 15,
+                Top = 12,
+                Width = 180,
+                Height = 18
+            };
+            autoStartPanel.Controls.Add(autoStartTitleLabel);
+
+            autoStartCheckBox = new CheckBox
+            {
+                Text = "Enabled",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorText,
+                BackColor = ColorCard,
+                FlatStyle = FlatStyle.Flat,
+                TextAlign = ContentAlignment.MiddleRight,
+                CheckAlign = ContentAlignment.MiddleRight,
+                Cursor = Cursors.Hand,
+                Left = 200,
+                Top = 11,
+                Width = 105,
+                Height = 20,
+                Checked = Settings.AutoStartEnabled
+            };
+            autoStartPanel.Controls.Add(autoStartCheckBox);
+
+            autoStartTimeLabel = new Label
+            {
+                Text = "Start at",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Left = 15,
+                Top = 40,
+                Width = 55,
+                Height = 24
+            };
+            autoStartPanel.Controls.Add(autoStartTimeLabel);
+
+            hourInput = new NumericUpDown
+            {
+                Minimum = 0,
+                Maximum = 23,
+                Value = Settings.AutoStartHour,
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                BackColor = ColorSurface,
+                ForeColor = ColorText,
+                BorderStyle = BorderStyle.FixedSingle,
+                TextAlign = HorizontalAlignment.Center,
+                Left = 72,
+                Top = 40,
+                Width = 50
+            };
+            autoStartPanel.Controls.Add(hourInput);
+
+            Label colonLabel = new Label
+            {
+                Text = ":",
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                ForeColor = ColorText,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Left = 122,
+                Top = 40,
+                Width = 12,
+                Height = 24
+            };
+            autoStartPanel.Controls.Add(colonLabel);
+
+            minuteInput = new NumericUpDown
+            {
+                Minimum = 0,
+                Maximum = 59,
+                Value = Settings.AutoStartMinute,
+                Font = new Font("Segoe UI", 10, FontStyle.Bold),
+                BackColor = ColorSurface,
+                ForeColor = ColorText,
+                BorderStyle = BorderStyle.FixedSingle,
+                TextAlign = HorizontalAlignment.Center,
+                Left = 134,
+                Top = 40,
+                Width = 50
+            };
+            autoStartPanel.Controls.Add(minuteInput);
+
+            Label formatLabel = new Label
+            {
+                Text = "(24h)",
+                Font = new Font("Segoe UI", 8),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Left = 190,
+                Top = 42,
+                Width = 60,
+                Height = 20
+            };
+            autoStartPanel.Controls.Add(formatLabel);
+
+            autoStartHintLabel = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorPrimary,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Left = 15,
+                Top = 68,
+                Width = 290,
+                Height = 20
+            };
+            autoStartPanel.Controls.Add(autoStartHintLabel);
+
+            // Wired up after the initial values are applied so loading does not re-save
+            autoStartCheckBox.CheckedChanged += (s, e) => OnAutoStartSettingsChanged();
+            hourInput.ValueChanged += (s, e) => OnAutoStartSettingsChanged();
+            minuteInput.ValueChanged += (s, e) => OnAutoStartSettingsChanged();
+
+            // Schedule Timer: watches the clock for the configured automatic start
+            _lastScheduleCheck = DateTime.Now;
+            _scheduleTimer = new System.Windows.Forms.Timer();
+            _scheduleTimer.Interval = 1000;
+            _scheduleTimer.Tick += (s, e) => CheckAutoStart();
+            _scheduleTimer.Start();
+
+            ApplyAutoStartVisibility();
+            UpdateAutoStartHint();
+
             // Pulse Timer
             _pulseTimer = new System.Windows.Forms.Timer();
             _pulseTimer.Interval = 50;
@@ -367,6 +652,215 @@ namespace Leo
                 }
             };
             _pulseTimer.Start();
+        }
+
+        private void ToggleAutoStartPanel()
+        {
+            _autoStartPanelVisible = !_autoStartPanelVisible;
+            ApplyAutoStartVisibility();
+        }
+
+        private void ApplyAutoStartVisibility()
+        {
+            autoStartPanel.Visible = _autoStartPanelVisible;
+
+            // The update row sits below the settings panel, so it shifts with it
+            int rowTop = _autoStartPanelVisible ? 565 : 465;
+            updateButton.Top = rowTop;
+            updateStatusLabel.Top = rowTop + 4;
+
+            this.ClientSize = new Size(360, _autoStartPanelVisible ? 610 : 510);
+        }
+
+        private static string FindRepoDir()
+        {
+            try
+            {
+                DirectoryInfo dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+                while (dir != null)
+                {
+                    if (Directory.Exists(Path.Combine(dir.FullName, ".git")))
+                    {
+                        return dir.FullName;
+                    }
+                    dir = dir.Parent;
+                }
+            }
+            catch (Exception)
+            {
+                // Treated the same as not finding a repository
+            }
+            return null;
+        }
+
+        private static string FirstLine(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+
+            foreach (string line in text.Split('\n'))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.Length > 0)
+                {
+                    return trimmed.Length > 80 ? trimmed.Substring(0, 80) : trimmed;
+                }
+            }
+            return "";
+        }
+
+        private void CheckForUpdates()
+        {
+            if (_updateInProgress) return;
+
+            _updateInProgress = true;
+            updateButton.Enabled = false;
+            updateButton.Text = "Checking...";
+            updateStatusLabel.Text = "Contacting remote...";
+            updateStatusLabel.ForeColor = ColorTextMuted;
+
+            Thread updateThread = new Thread(RunUpdate);
+            updateThread.IsBackground = true;
+            updateThread.Start();
+        }
+
+        private void RunUpdate()
+        {
+            string repoDir = FindRepoDir();
+            if (repoDir == null)
+            {
+                FinishUpdate("No repository found", ColorDanger);
+                return;
+            }
+
+            try
+            {
+                var startInfo = new ProcessStartInfo("git", "pull --ff-only")
+                {
+                    WorkingDirectory = repoDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+
+                using (Process process = Process.Start(startInfo))
+                {
+                    // Read both pipes asynchronously so neither can fill up and deadlock
+                    StringBuilder outputBuilder = new StringBuilder();
+                    StringBuilder errorBuilder = new StringBuilder();
+                    process.OutputDataReceived += (s, e) =>
+                    {
+                        if (e.Data != null) outputBuilder.AppendLine(e.Data);
+                    };
+                    process.ErrorDataReceived += (s, e) =>
+                    {
+                        if (e.Data != null) errorBuilder.AppendLine(e.Data);
+                    };
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+
+                    if (!process.WaitForExit(120000))
+                    {
+                        try { process.Kill(); } catch (Exception) { }
+                        FinishUpdate("Update timed out", ColorDanger);
+                        return;
+                    }
+
+                    // Second call without a timeout lets the async readers finish flushing
+                    process.WaitForExit();
+                    string output = outputBuilder.ToString();
+
+                    if (process.ExitCode != 0)
+                    {
+                        string message = FirstLine(errorBuilder.ToString());
+                        if (message.Length == 0) message = FirstLine(output);
+                        if (message.Length == 0) message = "Update failed";
+                        FinishUpdate(message, ColorDanger);
+                    }
+                    else if (output.ToLowerInvariant().Contains("up to date"))
+                    {
+                        FinishUpdate("Already up to date", ColorSuccess);
+                    }
+                    else
+                    {
+                        FinishUpdate("Updated - restart to apply", ColorSuccess);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                FinishUpdate("Update failed: " + FirstLine(ex.Message), ColorDanger);
+            }
+        }
+
+        private void FinishUpdate(string message, Color color)
+        {
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action<string, Color>(FinishUpdate), message, color);
+                return;
+            }
+
+            _updateInProgress = false;
+            updateButton.Enabled = true;
+            updateButton.Text = "Check for updates";
+            updateStatusLabel.Text = message;
+            updateStatusLabel.ForeColor = color;
+        }
+
+        private void OnAutoStartSettingsChanged()
+        {
+            Settings.AutoStartEnabled = autoStartCheckBox.Checked;
+            Settings.AutoStartHour = (int)hourInput.Value;
+            Settings.AutoStartMinute = (int)minuteInput.Value;
+            Settings.Save();
+            UpdateAutoStartHint();
+        }
+
+        private void UpdateAutoStartHint()
+        {
+            if (autoStartHintLabel == null) return;
+
+            if (!Settings.AutoStartEnabled)
+            {
+                autoStartHintLabel.Text = "Automatic start is off";
+                autoStartHintLabel.ForeColor = ColorTextMuted;
+                return;
+            }
+
+            if (_isActive)
+            {
+                autoStartHintLabel.Text = "Already running";
+                autoStartHintLabel.ForeColor = ColorSuccess;
+                return;
+            }
+
+            DateTime now = DateTime.Now;
+            DateTime scheduled = now.Date.AddHours(Settings.AutoStartHour).AddMinutes(Settings.AutoStartMinute);
+            string when = scheduled > now ? "today" : "tomorrow";
+            autoStartHintLabel.Text = string.Format("Starts automatically {0} at {1:00}:{2:00}",
+                when, Settings.AutoStartHour, Settings.AutoStartMinute);
+            autoStartHintLabel.ForeColor = ColorPrimary;
+        }
+
+        private void CheckAutoStart()
+        {
+            DateTime now = DateTime.Now;
+            DateTime lastCheck = _lastScheduleCheck;
+            _lastScheduleCheck = now;
+
+            if (Settings.AutoStartEnabled && !_isActive)
+            {
+                DateTime scheduled = now.Date.AddHours(Settings.AutoStartHour).AddMinutes(Settings.AutoStartMinute);
+                // Fire only when this tick crosses the scheduled moment, so a manual
+                // stop right after an automatic start is not immediately undone.
+                if (lastCheck < scheduled && scheduled <= now)
+                {
+                    StartPrevention();
+                }
+            }
+
+            UpdateAutoStartHint();
         }
 
         private void OnButtonClick()
@@ -390,6 +884,7 @@ namespace Leo
 
             jigglerButton.State = _state;
             UpdateUI();
+            UpdateAutoStartHint();
 
             _jigglerThread = new Thread(JigglerLoop);
             _jigglerThread.IsBackground = true;
@@ -405,6 +900,7 @@ namespace Leo
 
             jigglerButton.State = _state;
             UpdateUI();
+            UpdateAutoStartHint();
         }
 
         private void UpdateUI()
