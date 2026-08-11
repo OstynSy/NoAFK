@@ -6,12 +6,43 @@ import time
 import sys
 import os
 import math
+import subprocess
 from datetime import datetime
 
 # Automatic start defaults
 DEFAULT_AUTO_START_ENABLED = True
 DEFAULT_AUTO_START_HOUR = 8
 DEFAULT_AUTO_START_MINUTE = 45
+
+WINDOW_WIDTH = 360
+
+
+def get_base_dir():
+    """Directory the app is running from, whether frozen or run as a script."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def find_repo_dir():
+    """Nearest parent directory containing a .git folder, or None."""
+    current = get_base_dir()
+    while True:
+        if os.path.isdir(os.path.join(current, ".git")):
+            return current
+        parent = os.path.dirname(current)
+        if parent == current:
+            return None
+        current = parent
+
+
+def first_line(text):
+    """First non-empty line of command output, trimmed for display."""
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line:
+            return line[:80]
+    return ""
 
 
 def get_settings_path():
@@ -94,7 +125,6 @@ class LeoApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Leo - Connection Monitor")
-        self.root.geometry("360x600")
         self.root.resizable(False, False)
         self.root.configure(bg=COLOR_BG)
 
@@ -114,10 +144,15 @@ class LeoApp:
         self.minute_var = tk.StringVar(value="{:02d}".format(self.settings["auto_start_minute"]))
         self._last_schedule_check = datetime.now()
 
+        # The scheduled start card stays hidden until the title is double clicked
+        self.auto_card_visible = False
+        self.update_in_progress = False
+
         # Configure window icon/style
         self.setup_styles()
         self._icon_img = self._load_icon()
         self.build_ui()
+        self.fit_window_height()
         if self._icon_img:
             self.root.wm_iconphoto(True, self._icon_img)
 
@@ -176,6 +211,11 @@ class LeoApp:
         )
         subtitle_lbl.pack(pady=(2, 0))
 
+        # Double clicking the title reveals the hidden scheduled start settings
+        title_lbl.bind("<Double-Button-1>", self.toggle_auto_start_card)
+        if self._icon_img:
+            icon_lbl.bind("<Double-Button-1>", self.toggle_auto_start_card)
+
         # Main Central Control Button (Canvas-based custom circular button)
         btn_frame = ttk.Frame(self.root, padding=10)
         btn_frame.pack(expand=True)
@@ -198,7 +238,10 @@ class LeoApp:
         self.btn_canvas.bind("<Enter>", lambda e: self.draw_button(hover=True))
         self.btn_canvas.bind("<Leave>", lambda e: self.draw_button(hover=False))
 
-        # Auto-Start Settings Section (packed first so it sits at the very bottom)
+        # Update Section (packed first so it sits at the very bottom)
+        self.build_update_row()
+
+        # Auto-Start Settings Section (hidden by default, sits above the update row)
         self.build_auto_start_card()
 
         # Info Card Section
@@ -265,10 +308,118 @@ class LeoApp:
         # Start animation updater for state-specific visual feedback (like pulsing glow)
         self.update_pulse_animation()
 
+    def build_update_row(self):
+        """Row with the manual update button and its last result."""
+        update_frame = ttk.Frame(self.root, padding=(20, 0, 20, 15))
+        update_frame.pack(fill="x", side="bottom")
+        self.update_frame = update_frame
+
+        self.update_btn = tk.Button(
+            update_frame,
+            text="Check for updates",
+            font=("Segoe UI", 9),
+            bg=COLOR_SURFACE,
+            fg=COLOR_TEXT,
+            activebackground=COLOR_SURFACE_HOVER,
+            activeforeground=COLOR_TEXT,
+            disabledforeground=COLOR_TEXT_MUTED,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=6,
+            highlightthickness=0,
+            cursor="hand2",
+            command=self.check_for_updates
+        )
+        self.update_btn.pack(side="left")
+
+        self.update_status_lbl = tk.Label(
+            update_frame,
+            text="",
+            font=("Segoe UI", 8),
+            bg=COLOR_BG,
+            fg=COLOR_TEXT_MUTED,
+            anchor="e",
+            justify="right",
+            wraplength=180
+        )
+        self.update_status_lbl.pack(side="right", fill="x", expand=True, padx=(10, 0))
+
+    def check_for_updates(self):
+        """Pull the latest revision from the git remote, off the UI thread."""
+        if self.update_in_progress:
+            return
+
+        self.update_in_progress = True
+        self.update_btn.configure(state="disabled", text="Checking...")
+        self.update_status_lbl.configure(text="Contacting remote...", fg=COLOR_TEXT_MUTED)
+
+        threading.Thread(target=self.run_update, daemon=True).start()
+
+    def run_update(self):
+        """Background worker performing the actual git pull."""
+        repo_dir = find_repo_dir()
+        if not repo_dir:
+            self.root.after(0, self.finish_update, "No repository found", COLOR_DANGER)
+            return
+
+        # Hide the console window that git would otherwise flash on Windows
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        try:
+            result = subprocess.run(
+                ["git", "pull", "--ff-only"],
+                cwd=repo_dir,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+                timeout=120,
+                creationflags=creation_flags
+            )
+        except FileNotFoundError:
+            self.root.after(0, self.finish_update, "Git is not installed", COLOR_DANGER)
+            return
+        except subprocess.TimeoutExpired:
+            self.root.after(0, self.finish_update, "Update timed out", COLOR_DANGER)
+            return
+        except OSError as e:
+            self.root.after(0, self.finish_update, f"Update failed: {e}", COLOR_DANGER)
+            return
+
+        if result.returncode != 0:
+            message = first_line(result.stderr) or first_line(result.stdout) or "Update failed"
+            self.root.after(0, self.finish_update, message, COLOR_DANGER)
+        elif "up to date" in result.stdout.lower():
+            self.root.after(0, self.finish_update, "Already up to date", COLOR_SUCCESS)
+        else:
+            self.root.after(0, self.finish_update, "Updated - restart to apply", COLOR_SUCCESS)
+
+    def finish_update(self, message, color):
+        """Report the outcome of an update attempt back on the UI thread."""
+        self.update_in_progress = False
+        self.update_btn.configure(state="normal", text="Check for updates")
+        self.update_status_lbl.configure(text=message, fg=color)
+
+    def toggle_auto_start_card(self, _event=None):
+        """Show or hide the scheduled start settings (hidden by default)."""
+        if self.auto_card_visible:
+            self.auto_frame.pack_forget()
+            self.auto_card_visible = False
+        else:
+            # Packed after the update row so it lands directly above it
+            self.auto_frame.pack(fill="x", side="bottom", after=self.update_frame)
+            self.auto_card_visible = True
+        self.fit_window_height()
+
+    def fit_window_height(self):
+        """Resize the fixed-width window to exactly fit the visible sections."""
+        self.root.update_idletasks()
+        self.root.geometry("{}x{}".format(WINDOW_WIDTH, self.root.winfo_reqheight()))
+
     def build_auto_start_card(self):
         """Card holding the scheduled automatic start settings."""
         auto_frame = ttk.Frame(self.root, padding=(20, 0, 20, 20))
-        auto_frame.pack(fill="x", side="bottom")
+        self.auto_frame = auto_frame
 
         inner_card = tk.Frame(auto_frame, bg=COLOR_CARD, bd=0, padx=15, pady=15)
         inner_card.pack(fill="both", expand=True)

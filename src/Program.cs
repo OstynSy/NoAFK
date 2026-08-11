@@ -1,9 +1,11 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -294,6 +296,8 @@ namespace Leo
         private NumericUpDown hourInput;
         private NumericUpDown minuteInput;
         private Label autoStartHintLabel;
+        private Button updateButton;
+        private Label updateStatusLabel;
 
         // State
         private bool _isActive = false;
@@ -303,6 +307,8 @@ namespace Leo
         private System.Windows.Forms.Timer _pulseTimer;
         private System.Windows.Forms.Timer _scheduleTimer;
         private DateTime _lastScheduleCheck;
+        private bool _autoStartPanelVisible = false;
+        private bool _updateInProgress = false;
 
         public MainForm()
         {
@@ -312,7 +318,7 @@ namespace Leo
 
         private void InitializeComponent()
         {
-            this.ClientSize = new Size(360, 570);
+            this.ClientSize = new Size(360, 510);
             this.BackColor = ColorBg;
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -337,6 +343,7 @@ namespace Leo
                         BackColor = ColorBg,
                         SizeMode = PictureBoxSizeMode.StretchImage
                     };
+                    picBox.DoubleClick += (s, e) => ToggleAutoStartPanel();
                     this.Controls.Add(picBox);
                 }
                 catch { }
@@ -354,6 +361,8 @@ namespace Leo
                 Width = 360,
                 Height = 30
             };
+            // Double clicking the title reveals the hidden scheduled start settings
+            titleLabel.DoubleClick += (s, e) => ToggleAutoStartPanel();
             this.Controls.Add(titleLabel);
 
             // Subtitle
@@ -459,14 +468,46 @@ namespace Leo
             };
             cardPanel.Controls.Add(timerLabel);
 
-            // Auto-Start Settings Panel
+            // Update Row
+            updateButton = new Button
+            {
+                Text = "Check for updates",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorText,
+                BackColor = ColorSurface,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Left = 20,
+                Top = 465,
+                Width = 150,
+                Height = 30
+            };
+            updateButton.FlatAppearance.BorderSize = 0;
+            updateButton.Click += (s, e) => CheckForUpdates();
+            this.Controls.Add(updateButton);
+
+            updateStatusLabel = new Label
+            {
+                Text = "",
+                Font = new Font("Segoe UI", 8),
+                ForeColor = ColorTextMuted,
+                TextAlign = ContentAlignment.MiddleRight,
+                Left = 180,
+                Top = 469,
+                Width = 160,
+                Height = 22
+            };
+            this.Controls.Add(updateStatusLabel);
+
+            // Auto-Start Settings Panel (hidden until the title is double clicked)
             autoStartPanel = new Panel
             {
                 BackColor = ColorCard,
                 Left = 20,
                 Top = 460,
                 Width = 320,
-                Height = 95
+                Height = 95,
+                Visible = false
             };
             this.Controls.Add(autoStartPanel);
 
@@ -597,6 +638,7 @@ namespace Leo
             _scheduleTimer.Tick += (s, e) => CheckAutoStart();
             _scheduleTimer.Start();
 
+            ApplyAutoStartVisibility();
             UpdateAutoStartHint();
 
             // Pulse Timer
@@ -610,6 +652,160 @@ namespace Leo
                 }
             };
             _pulseTimer.Start();
+        }
+
+        private void ToggleAutoStartPanel()
+        {
+            _autoStartPanelVisible = !_autoStartPanelVisible;
+            ApplyAutoStartVisibility();
+        }
+
+        private void ApplyAutoStartVisibility()
+        {
+            autoStartPanel.Visible = _autoStartPanelVisible;
+
+            // The update row sits below the settings panel, so it shifts with it
+            int rowTop = _autoStartPanelVisible ? 565 : 465;
+            updateButton.Top = rowTop;
+            updateStatusLabel.Top = rowTop + 4;
+
+            this.ClientSize = new Size(360, _autoStartPanelVisible ? 610 : 510);
+        }
+
+        private static string FindRepoDir()
+        {
+            try
+            {
+                DirectoryInfo dir = new DirectoryInfo(AppDomain.CurrentDomain.BaseDirectory);
+                while (dir != null)
+                {
+                    if (Directory.Exists(Path.Combine(dir.FullName, ".git")))
+                    {
+                        return dir.FullName;
+                    }
+                    dir = dir.Parent;
+                }
+            }
+            catch (Exception)
+            {
+                // Treated the same as not finding a repository
+            }
+            return null;
+        }
+
+        private static string FirstLine(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+
+            foreach (string line in text.Split('\n'))
+            {
+                string trimmed = line.Trim();
+                if (trimmed.Length > 0)
+                {
+                    return trimmed.Length > 80 ? trimmed.Substring(0, 80) : trimmed;
+                }
+            }
+            return "";
+        }
+
+        private void CheckForUpdates()
+        {
+            if (_updateInProgress) return;
+
+            _updateInProgress = true;
+            updateButton.Enabled = false;
+            updateButton.Text = "Checking...";
+            updateStatusLabel.Text = "Contacting remote...";
+            updateStatusLabel.ForeColor = ColorTextMuted;
+
+            Thread updateThread = new Thread(RunUpdate);
+            updateThread.IsBackground = true;
+            updateThread.Start();
+        }
+
+        private void RunUpdate()
+        {
+            string repoDir = FindRepoDir();
+            if (repoDir == null)
+            {
+                FinishUpdate("No repository found", ColorDanger);
+                return;
+            }
+
+            try
+            {
+                var startInfo = new ProcessStartInfo("git", "pull --ff-only")
+                {
+                    WorkingDirectory = repoDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+
+                using (Process process = Process.Start(startInfo))
+                {
+                    // Read both pipes asynchronously so neither can fill up and deadlock
+                    StringBuilder outputBuilder = new StringBuilder();
+                    StringBuilder errorBuilder = new StringBuilder();
+                    process.OutputDataReceived += (s, e) =>
+                    {
+                        if (e.Data != null) outputBuilder.AppendLine(e.Data);
+                    };
+                    process.ErrorDataReceived += (s, e) =>
+                    {
+                        if (e.Data != null) errorBuilder.AppendLine(e.Data);
+                    };
+                    process.BeginOutputReadLine();
+                    process.BeginErrorReadLine();
+
+                    if (!process.WaitForExit(120000))
+                    {
+                        try { process.Kill(); } catch (Exception) { }
+                        FinishUpdate("Update timed out", ColorDanger);
+                        return;
+                    }
+
+                    // Second call without a timeout lets the async readers finish flushing
+                    process.WaitForExit();
+                    string output = outputBuilder.ToString();
+
+                    if (process.ExitCode != 0)
+                    {
+                        string message = FirstLine(errorBuilder.ToString());
+                        if (message.Length == 0) message = FirstLine(output);
+                        if (message.Length == 0) message = "Update failed";
+                        FinishUpdate(message, ColorDanger);
+                    }
+                    else if (output.ToLowerInvariant().Contains("up to date"))
+                    {
+                        FinishUpdate("Already up to date", ColorSuccess);
+                    }
+                    else
+                    {
+                        FinishUpdate("Updated - restart to apply", ColorSuccess);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                FinishUpdate("Update failed: " + FirstLine(ex.Message), ColorDanger);
+            }
+        }
+
+        private void FinishUpdate(string message, Color color)
+        {
+            if (this.InvokeRequired)
+            {
+                this.BeginInvoke(new Action<string, Color>(FinishUpdate), message, color);
+                return;
+            }
+
+            _updateInProgress = false;
+            updateButton.Enabled = true;
+            updateButton.Text = "Check for updates";
+            updateStatusLabel.Text = message;
+            updateStatusLabel.ForeColor = color;
         }
 
         private void OnAutoStartSettingsChanged()
