@@ -309,13 +309,16 @@ class LeoApp:
         self.update_pulse_animation()
 
     def build_update_row(self):
-        """Row with the manual update button and its last result."""
+        """Row with the settings and update buttons plus the last update result."""
         update_frame = ttk.Frame(self.root, padding=(20, 0, 20, 15))
         update_frame.pack(fill="x", side="bottom")
         self.update_frame = update_frame
 
+        buttons_row = tk.Frame(update_frame, bg=COLOR_BG)
+        buttons_row.pack(fill="x")
+
         self.update_btn = tk.Button(
-            update_frame,
+            buttons_row,
             text="Check for updates",
             font=("Segoe UI", 9),
             bg=COLOR_SURFACE,
@@ -333,17 +336,35 @@ class LeoApp:
         )
         self.update_btn.pack(side="left")
 
+        self.settings_btn = tk.Button(
+            buttons_row,
+            text="Settings",
+            font=("Segoe UI", 9),
+            bg=COLOR_SURFACE,
+            fg=COLOR_TEXT,
+            activebackground=COLOR_SURFACE_HOVER,
+            activeforeground=COLOR_TEXT,
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=6,
+            highlightthickness=0,
+            cursor="hand2",
+            command=self.toggle_auto_start_card
+        )
+        self.settings_btn.pack(side="left", padx=(8, 0))
+
         self.update_status_lbl = tk.Label(
             update_frame,
             text="",
             font=("Segoe UI", 8),
             bg=COLOR_BG,
             fg=COLOR_TEXT_MUTED,
-            anchor="e",
-            justify="right",
-            wraplength=180
+            anchor="w",
+            justify="left",
+            wraplength=320
         )
-        self.update_status_lbl.pack(side="right", fill="x", expand=True, padx=(10, 0))
+        self.update_status_lbl.pack(fill="x", pady=(6, 0))
 
     def check_for_updates(self):
         """Pull the latest revision from the git remote, off the UI thread."""
@@ -399,6 +420,8 @@ class LeoApp:
         self.update_in_progress = False
         self.update_btn.configure(state="normal", text="Check for updates")
         self.update_status_lbl.configure(text=message, fg=color)
+        # A long message wraps onto a second line, so refit the fixed size window
+        self.fit_window_height()
 
     def toggle_auto_start_card(self, _event=None):
         """Show or hide the scheduled start settings (hidden by default)."""
@@ -409,6 +432,8 @@ class LeoApp:
             # Packed after the update row so it lands directly above it
             self.auto_frame.pack(fill="x", side="bottom", after=self.update_frame)
             self.auto_card_visible = True
+
+        self.settings_btn.configure(text="Hide settings" if self.auto_card_visible else "Settings")
         self.fit_window_height()
 
     def fit_window_height(self):

@@ -297,6 +297,7 @@ namespace Leo
         private NumericUpDown minuteInput;
         private Label autoStartHintLabel;
         private Button updateButton;
+        private Button settingsButton;
         private Label updateStatusLabel;
 
         // State
@@ -318,7 +319,7 @@ namespace Leo
 
         private void InitializeComponent()
         {
-            this.ClientSize = new Size(360, 510);
+            this.ClientSize = new Size(360, 535);
             this.BackColor = ColorBg;
             this.FormBorderStyle = FormBorderStyle.FixedSingle;
             this.MaximizeBox = false;
@@ -486,16 +487,34 @@ namespace Leo
             updateButton.Click += (s, e) => CheckForUpdates();
             this.Controls.Add(updateButton);
 
+            settingsButton = new Button
+            {
+                Text = "Settings",
+                Font = new Font("Segoe UI", 9),
+                ForeColor = ColorText,
+                BackColor = ColorSurface,
+                FlatStyle = FlatStyle.Flat,
+                Cursor = Cursors.Hand,
+                Left = 178,
+                Top = 465,
+                Width = 110,
+                Height = 30
+            };
+            settingsButton.FlatAppearance.BorderSize = 0;
+            settingsButton.Click += (s, e) => ToggleAutoStartPanel();
+            this.Controls.Add(settingsButton);
+
             updateStatusLabel = new Label
             {
                 Text = "",
                 Font = new Font("Segoe UI", 8),
                 ForeColor = ColorTextMuted,
-                TextAlign = ContentAlignment.MiddleRight,
-                Left = 180,
-                Top = 469,
-                Width = 160,
-                Height = 22
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                Left = 20,
+                Top = 499,
+                Width = 320,
+                Height = 20
             };
             this.Controls.Add(updateStatusLabel);
 
@@ -663,13 +682,15 @@ namespace Leo
         private void ApplyAutoStartVisibility()
         {
             autoStartPanel.Visible = _autoStartPanelVisible;
+            settingsButton.Text = _autoStartPanelVisible ? "Hide settings" : "Settings";
 
-            // The update row sits below the settings panel, so it shifts with it
+            // The button row sits below the settings panel, so it shifts with it
             int rowTop = _autoStartPanelVisible ? 565 : 465;
             updateButton.Top = rowTop;
-            updateStatusLabel.Top = rowTop + 4;
+            settingsButton.Top = rowTop;
+            updateStatusLabel.Top = rowTop + 34;
 
-            this.ClientSize = new Size(360, _autoStartPanelVisible ? 610 : 510);
+            this.ClientSize = new Size(360, _autoStartPanelVisible ? 635 : 535);
         }
 
         private static string FindRepoDir()
